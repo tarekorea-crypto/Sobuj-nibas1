@@ -1,18 +1,10 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Listing, ListingType, ReportItem } from './types';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
-
-const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl!, supabaseAnonKey!)
-  : null;
 
 const LOCAL_LISTINGS_KEY = 'sobuj_nibash_listings_v1';
 const LOCAL_PINS_KEY = 'sobuj_nibash_pins_v1';
 const LOCAL_REPORTS_KEY = 'sobuj_nibash_reports_v1';
+
+export const isSupabaseConfigured = false;
 
 function readLocalListings(): Listing[] {
   try {
@@ -44,17 +36,6 @@ function readLocalReports(): ReportItem[] {
 
 // ১. পাবলিক দৃশ্যমান বিজ্ঞাপন আনা
 export async function fetchVisibleListings(): Promise<Listing[]> {
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('listings')
-      .select('id, title, listing_type, upazila, location_detail, price, phone, description, images, is_visible, created_at')
-      .eq('is_visible', true)
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    return (data || []) as Listing[];
-  }
-
   return readLocalListings()
     .filter((item) => item.is_visible)
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
@@ -72,45 +53,6 @@ export async function createListing(payload: {
   images: string[];
   pin: string;
 }): Promise<void> {
-  if (supabase) {
-    const uploadedUrls: string[] = [];
-
-    for (const dataUrl of payload.images) {
-      if (dataUrl.startsWith('http')) {
-        uploadedUrls.push(dataUrl);
-        continue;
-      }
-      const res = await fetch(dataUrl);
-      const blob = await res.blob();
-      const filePath = `${crypto.randomUUID()}.jpg`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('listing-images')
-        .upload(filePath, blob, { contentType: 'image/jpeg' });
-
-      if (uploadError) throw uploadError;
-
-      const { data: pub } = supabase.storage.from('listing-images').getPublicUrl(filePath);
-      uploadedUrls.push(pub.publicUrl);
-    }
-
-    const { error } = await supabase.rpc('create_listing_with_pin', {
-      p_title: payload.title,
-      p_listing_type: payload.listing_type,
-      p_upazila: payload.upazila,
-      p_location_detail: payload.location_detail,
-      p_price: payload.price,
-      p_phone: payload.phone,
-      p_description: payload.description,
-      p_images: uploadedUrls,
-      p_pin: payload.pin,
-    });
-
-    if (error) throw error;
-    return;
-  }
-
-  // লোকাল স্টোরেজ মোড
   const id = crypto.randomUUID();
   const newItem: Listing = {
     id,
@@ -122,7 +64,7 @@ export async function createListing(payload: {
     phone: payload.phone.trim(),
     description: payload.description.trim(),
     images: payload.images,
-    is_visible: true, // ডিরেক্ট লাইভ মোড
+    is_visible: true,
     created_at: new Date().toISOString(),
   };
 
@@ -136,15 +78,6 @@ export async function createListing(payload: {
 
 // ৩. কাস্টমারের পিন দিয়ে নিজের বিজ্ঞাপন ডিলিট
 export async function deleteListingByPin(id: string, pin: string): Promise<boolean> {
-  if (supabase) {
-    const { data, error } = await supabase.rpc('delete_listing_by_pin', {
-      p_listing_id: id,
-      p_pin: pin,
-    });
-    if (error) throw error;
-    return Boolean(data);
-  }
-
   const pins = readLocalPins();
   if (pins[id] !== pin) return false;
 
@@ -162,16 +95,6 @@ export async function submitReport(payload: {
   reason: string;
   contact_info: string;
 }): Promise<void> {
-  if (supabase) {
-    const { error } = await supabase.from('reports').insert({
-      listing_id: payload.listing_id,
-      reason: payload.reason.trim(),
-      contact_info: payload.contact_info.trim(),
-    });
-    if (error) throw error;
-    return;
-  }
-
   const existing = readLocalReports();
   const report: ReportItem = {
     id: crypto.randomUUID(),
@@ -184,7 +107,7 @@ export async function submitReport(payload: {
   localStorage.setItem(LOCAL_REPORTS_KEY, JSON.stringify([report, ...existing]));
 }
 
-// ৫. অ্যাডমিন ফাংশনসমূহ (লোকাল + Supabase Edge Function রেডি)
+// ৫. অ্যাডমিন ফাংশনসমূহ
 export async function adminFetchAllListings(): Promise<Listing[]> {
   return readLocalListings().sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
